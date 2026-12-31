@@ -17,7 +17,7 @@ import { Gestes, Mouvement } from './ado/anim.ts'
 import { Modele } from './ado/modele.ts'
 import { DEPARTS, lieu, NOISETTES } from './lieux.ts'
 import { Son } from './son.ts'
-import { tour, type V3 } from './kit.ts'
+import { Geo, tour, type V3 } from './kit.ts'
 
 const $ = <T extends HTMLElement>(s: string) => document.querySelector(s) as T, pause = () => new Promise(r => setTimeout(r)), par = new URLSearchParams(location.search), H = new Vector3(0, 1, 0)
 const tactile = matchMedia('(pointer: coarse)').matches || par.has('tactile'); if (tactile) document.body.classList.add('tactile')
@@ -30,6 +30,7 @@ let ech = 1, fx: Effets | undefined; const taille = () => { const mx = [1, 1.25,
 
 const jeu = { pret: false, actif: false, pov: false, dist: 1.5, yaw: 0, pitch: .12, py: 0, pp: -.05, libre: false, t: 0, auto: 0 }
 let corps: Corps | Ado, rongeur: Corps, ado: Ado | undefined, mod: Modele, mouv: Mouvement, secousse = 0; const humain = () => !!ado && corps === ado, DIST = { ecureuil: 1.5, ado: 3.7 }
+const reliefs = new Geo()
 let monde: Monde, ec: Ecureuil, anim: Anim, pig: Pigeons, part: Particules, noix: { g: Group; p: Vector3; s: Sprite }[] = []; const tri = new Tri(), series = tri.series
 
 // — Ombre de l'écureuil : une petite carte de profondeur, recalculée à chaque image —
@@ -44,6 +45,11 @@ async function charger() {
   await dit('On monte les murs…'); const c = cathedrale(); await dit('On pose les statues…')
   for (const l of c.lots.values()) { const m = new Mesh(maille(l.geo), M[l.mat]); m.castShadow = l.mat !== 'verre'; m.matrixAutoUpdate = false; scene.add(m) }
   const geos = new Map<object, ReturnType<typeof maille>>(), gm = (g: typeof c.solide) => geos.get(g) ?? geos.set(g, maille(g)).get(g)!
+  // Ces colonnettes décoratives ne bloquent pas le déplacement de la sphère.
+  // Garder leur maillage à part pour placer les mains et les pieds du traceur.
+  for (const [nom, s] of c.series) if (/^(meneau|jamb)/.test(nom)) {
+    for (const m of s.m) reliefs.add(s.geo, m)
+  }
   for (const s of c.series.values()) { const x = new Serie(gm(s.geo), s.loin ? gm(s.loin) : null, M[s.mat], s.m); scene.add(x.a); if (x.b) scene.add(x.b); series.push(x) }
   await dit('On dessine Paris…'); scene.add(ville(q, M, c.solide)); fx = new Effets(r, scene, ciel, scene.getObjectByName('seine') as Mesh); part = new Particules(); scene.add(part.g); niveau(); await dit('On cherche des prises…'); monde = new Monde(c.solide)
   await dit('On brosse l’écureuil…'); ec = new Ecureuil(tactile ? 8 : 12); anim = new Anim(ec); scene.add(ec.racine); corps = rongeur = new Corps(monde); pig = new Pigeons(monde); scene.add(pig.g)
@@ -52,10 +58,10 @@ async function charger() {
 }
 // — Le traceur : modelé à la première utilisation —
 async function traceur() {
-  if (ado) return; const b = await fetch(import.meta.env.BASE_URL + 'gestes.bin').then(x => x.arrayBuffer()); mod = new Modele(tactile ? 4 : 6); ado = new Ado(monde); mouv = new Mouvement(mod, new Gestes(b), monde); scene.add(mod.racine); mod.racine.visible = false; const a = ado, pieds = new Vector3(), poudre = (n: number, f: number) => part.eclat(pieds.copy(a.c).addScaledVector(a.n, -.24), a.n, n, f)
+  if (ado) return; const b = await fetch(import.meta.env.BASE_URL + 'gestes.bin').then(x => x.arrayBuffer()); mod = new Modele(tactile ? 4 : 6); ado = new Ado(monde); mouv = new Mouvement(mod, new Gestes(b), monde, new Monde(reliefs)); scene.add(mod.racine); mod.racine.visible = false; const a = ado, pieds = new Vector3(), poudre = (n: number, f: number) => part.eclat(pieds.copy(a.c).addScaledVector(a.n, -.24), a.n, n, f)
   a.atterrit = (f, g) => { son.impact(g === 'douce' ? f * .5 : f); if (f > 3) poudre(Math.min(40, 4 + f * 2), Math.min(2, .5 + f * .08)); if (g !== 'douce') { secousse = Math.min(1, f * .05); son.effort(g === 'chute' ? 1.6 : 1) } if (g === 'chute') aide('Aïe. Une roulade amortit : garde de la vitesse à l’atterrissage.', 3500) }
-  a.plouf = () => { son.plouf(); aide('Plouf ! Retour au sec.'); a.poser(new Vector3(-34, .1, 3)) }; a.accroche = f => { son.main(); if (f > 4) { son.effort(.8); poudre(8, .6) } }; let fr = 0; a.frotte = () => { if (jeu.t - fr > .07) { fr = jeu.t; son.frotte(); poudre(3, .5) } }; a.franchit = () => { son.main(); son.tissu(1.4) }
-  mouv.ecoute(a); const s = a.saute, fg = a.franchit; a.franchit = g => { fg?.(g); son.main(); son.tissu(1.4) }; a.saute = g => { s?.(g); if (g !== 'bord') { son.effort(.7); son.tissu() } }; mouv.pas = (v, m) => { son.basket(v, m); if (v > 4.5) poudre(3, .5) }; mouv.prise = (p, n) => { son.main(); part.eclat(p, n, 3, .3) }; mouv.titre = t => { if (jeu.actif) aide(t, 1100); son.tissu(1.6) }
+  a.plouf = () => { son.plouf(); aide('Plouf ! Retour au sec.'); a.poser(new Vector3(-34, .1, 3)) }; a.accroche = f => { if (!a.impulsion) son.main(); if (f > 4) { son.effort(.8); poudre(8, .6) } }; let fr = 0; a.frotte = () => { if (jeu.t - fr > .07) { fr = jeu.t; son.frotte(); poudre(3, .5) } }
+  mouv.ecoute(a); const s = a.saute, fg = a.franchit; a.franchit = g => { fg?.(g); son.tissu(1.4) }; a.saute = g => { s?.(g); if (g !== 'bord') { son.effort(.7); son.tissu() } }; mouv.pas = (v, m) => { son.basket(v, m); if (v > 4.5) poudre(3, .5) }; mouv.prise = (p, n) => { son.main(); part.eclat(p, n, 3, .3) }; mouv.titre = t => { if (jeu.actif) aide(t, 1100); son.tissu(1.6) }
 }
 function incarner(p: 'ecureuil' | 'ado') {
   const av = corps; corps = p === 'ado' && ado ? ado : rongeur; reglages.perso = humain() ? 'ado' : 'ecureuil'; garder(); if (av !== corps) { corps.poser(av.c.clone().addScaledVector(av.n, .1), av.avant.clone()); jeu.dist = DIST[reglages.perso]; pivot.copy(corps.cl); dcam = jeu.dist } else if (!jeu.pret) jeu.dist = DIST[reglages.perso]
