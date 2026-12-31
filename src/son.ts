@@ -11,6 +11,12 @@ export class Son {
   ambiance(h: number, vit: number, vol: boolean) { if (!this.c) return; const t = this.c.currentTime, r = .5 + .5 * Math.sin(t * .37) * Math.sin(t * .13 + 1); this.vent.gain.setTargetAtTime(.02 + Math.min(1, h / 80) * .2 * r + (vol ? Math.min(.35, vit * .03) : 0), t, .25); this.fv.frequency.setTargetAtTime(300 + 420 * r + (vol ? vit * 45 : 0), t, .3); this.ville.gain.setTargetAtTime(.26 * Math.exp(-h / 45) + .05, t, .6) }
   private bruit(dur: number, freq: number, q: number, g: number, quand = 0) { if (!this.c) return; const c = this.c, t = c.currentTime + quand, s = c.createBufferSource(), f = c.createBiquadFilter(), a = c.createGain(); s.buffer = this.br; f.type = 'bandpass'; f.frequency.value = freq; f.Q.value = q; a.gain.setValueAtTime(g, t); a.gain.exponentialRampToValueAtTime(.0008, t + dur); s.connect(f).connect(a).connect(this.m); s.start(t, Math.random() * 3, dur + .05) }
   griffes(v: number, metal: boolean) { for (let k = 0; k < 3; k++) this.bruit(.03, (metal ? 1900 : 3300) * (.8 + Math.random() * .5), metal ? 7 : 2.2, .4 + Math.min(.6, v * .06), k * .014 * (1 + Math.random())) }
+  basket(v: number, mur = false) { this.bruit(.055, 190 + Math.random() * 60, 1.1, .35 + Math.min(.9, v * .12)); this.bruit(.035, (mur ? 2300 : 1500) * (.85 + Math.random() * .3), 1.6, .16 + Math.min(.4, v * .04), .008) }
+  main() { this.bruit(.05, 1250 + Math.random() * 500, 1.4, .3); this.bruit(.1, 3600, .9, .07, .02) }
+  effort(f = 1) { this.bruit(.17, 620, 2.6, .28 * f); this.bruit(.13, 1150, 3, .14 * f, .02) }
+  tissu(f = 1) { this.bruit(.22, 1700, .6, .16 * f) }
+  frotte() { this.bruit(.12, 2100 + Math.random() * 900, .8, .3) }
+  impact(f: number) { this.bruit(.16, 110, .9, Math.min(2.4, .5 + f * .11)); this.bruit(.09, 420, 1, Math.min(1.2, .2 + f * .06)); this.bruit(.2, 1500, .6, Math.min(.5, f * .03), .02) }
   saut() { this.bruit(.16, 900, .8, .6) }
   chute(f: number) { this.bruit(.12, 300, .8, Math.min(1.6, .3 + f * .1)); this.bruit(.05, 2600, 2, .5) }
   private ton(f: number, dur: number, g: number, quand = 0, type: OscillatorType = 'sine') { if (!this.c) return; const c = this.c, t = c.currentTime + quand, o = c.createOscillator(), a = c.createGain(); o.type = type; o.frequency.value = f; a.gain.setValueAtTime(0, t); a.gain.linearRampToValueAtTime(g, t + .006); a.gain.exponentialRampToValueAtTime(.0004, t + dur); o.connect(a).connect(this.m); o.start(t); o.stop(t + dur) }

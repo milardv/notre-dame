@@ -9,12 +9,12 @@ const HAUT = new Vector3(0, 1, 0)
 export class Monde {
   bvh: MeshBVH; private h = { point: new Vector3(), distance: 0, faceIndex: 0 }; private r = new Ray()
   constructor(g: Geo) { const b = new BufferGeometry(); b.setAttribute('position', new BufferAttribute(new Float32Array(g.p), 3)); b.setIndex(new BufferAttribute(new Uint32Array(g.i), 1)); this.bvh = new MeshBVH(b, { maxLeafSize: 8 } as never) }
-  proche(p: Vector3, max = 1e3) { return this.bvh.closestPointToPoint(p, this.h, 0, max) }
+  proche(p: Vector3, max = 1e3) { const g = this.bvh.closestPointToPoint(p, this.h, 0, max); return g && g.distance <= max ? g : null }
   rayon(o: Vector3, d: Vector3, max: number) { this.r.origin.copy(o); this.r.direction.copy(d); return this.bvh.raycastFirst(this.r, DoubleSide, 0, max) }
 }
 /** Vrai derrière les murs, là où l'écureuil n'a rien à faire. */
-const dedans = ({ x, y, z }: Vector3) => { const a = Math.abs(z); return (x > 21 && x < 61 && ((a < 22.4 && y < 11.9) || (a < 12.8 && y < 21) || (a < 7.9 && y < 32))) || (x > 64 && x < 75.5 && a < 21.4 && y < 31) || (x > 79 && x < 104 && ((a < 21.8 && y < 10.5) || (a < 12.8 && y < 20.5) || (a < 7.9 && y < 32))) }
-export interface Commande { dir: Vector3; vite: number; saut: boolean; tenu: boolean }
+export const dedans = ({ x, y, z }: Vector3) => { const a = Math.abs(z); return (x > 21 && x < 61 && ((a < 22.4 && y < 11.9) || (a < 12.8 && y < 21) || (a < 7.9 && y < 32))) || (x > 64 && x < 75.5 && a < 21.4 && y < 31) || (x > 79 && x < 104 && ((a < 21.8 && y < 10.5) || (a < 12.8 && y < 20.5) || (a < 7.9 && y < 32))) }
+export interface Commande { dir: Vector3; vite: number; saut: boolean; tenu: boolean; lacher?: boolean; figure?: boolean; voulu?: Vector3 }
 export class Corps {
   c = new Vector3(-30, R, 0); n = new Vector3(0, 1, 0); v = new Vector3(); vol = false; plane = false; air = 0; private libre = 0
   /** Lissés, pour l'affichage. */
