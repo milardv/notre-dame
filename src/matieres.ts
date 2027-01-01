@@ -3,10 +3,11 @@ import { ClampToEdgeWrapping, Color, Data3DTexture, DoubleSide, LinearFilter, Li
 import type { Matiere } from './kit.ts'
 import { OMBRE } from './ombres.ts'
 import { partage } from './partage.ts'
+import { ressource } from './ressources.ts'
 
 export { partage }
-const base = import.meta.env.BASE_URL, L = new TextureLoader()
-export const texture = (n: string, srgb = true, aniso = 8) => L.loadAsync(`${base}tex/${n}.webp`).then(t => { t.wrapS = t.wrapT = RepeatWrapping; t.anisotropy = aniso; t.minFilter = LinearMipmapLinearFilter; if (srgb) t.colorSpace = SRGBColorSpace; return t })
+const L = new TextureLoader()
+export const texture = (n: string, srgb = true, aniso = 8) => L.loadAsync(ressource(`tex/${n}.webp`)).then(t => { t.wrapS = t.wrapT = RepeatWrapping; t.anisotropy = aniso; t.minFilter = LinearMipmapLinearFilter; if (srgb) t.colorSpace = SRGBColorSpace; return t })
 
 interface Opt { nom: string; tex?: Texture; nor?: Texture; pas?: number; force?: number; code?: string; apres?: string; plat?: boolean }
 /** Ajoute à un matériau standard la projection monde, le relief, l'occlusion et l'éclairage de nuit. */

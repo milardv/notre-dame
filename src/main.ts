@@ -17,6 +17,7 @@ import { Gestes, Mouvement } from './ado/anim.ts'
 import { Modele } from './ado/modele.ts'
 import { DEPARTS, lieu, NOISETTES } from './lieux.ts'
 import { Son } from './son.ts'
+import { ressource } from './ressources.ts'
 import { Geo, tour, type V3 } from './kit.ts'
 
 const $ = <T extends HTMLElement>(s: string) => document.querySelector(s) as T, pause = () => new Promise(r => setTimeout(r)), par = new URLSearchParams(location.search), H = new Vector3(0, 1, 0)
@@ -40,8 +41,8 @@ function ombre() { partage.uEc.value.copy(corps.cl); partage.uRay.value = humain
   if (jeu.pov) { partage.uOmbreOn.value = 0; return } orc.position.copy(corps.cl).addScaledVector(ciel.dir, .8); orc.lookAt(corps.cl); orc.updateMatrixWorld(); partage.uOmbreM.value.multiplyMatrices(orc.projectionMatrix, orc.matrixWorldInverse); partage.uOmbreOn.value = 1; osc.add(ec.racine); const vis = ec.couches.map(c => c.visible); ec.couches.forEach((c, k) => { c.visible = k === 5 }); const t = r.getRenderTarget(); r.setRenderTarget(ort); r.clear(); r.render(osc, orc); r.setRenderTarget(t); ec.couches.forEach((c, k) => { c.visible = vis[k] }); scene.add(ec.racine) }
 
 async function charger() {
-  const b = $<HTMLButtonElement>('#jouer'), dit = async (t: string) => { b.textContent = t; await pause(); await pause() }, u = import.meta.env.BASE_URL
-  const [cb, q] = await Promise.all([fetch(u + 'ciel.bin').then(x => x.arrayBuffer()), fetch(u + 'quartier.json').then(x => x.json())]); await dit('On taille la pierre…'); const M = await matieres(cb)
+  const b = $<HTMLButtonElement>('#jouer'), dit = async (t: string) => { b.textContent = t; await pause(); await pause() }
+  const [cb, q] = await Promise.all([fetch(ressource('ciel.bin')).then(x => x.arrayBuffer()), fetch(ressource('quartier.json')).then(x => x.json())]); await dit('On taille la pierre…'); const M = await matieres(cb)
   await dit('On monte les murs…'); const c = cathedrale(); await dit('On pose les statues…')
   for (const l of c.lots.values()) { const m = new Mesh(maille(l.geo), M[l.mat]); m.castShadow = l.mat !== 'verre'; m.matrixAutoUpdate = false; scene.add(m) }
   const geos = new Map<object, ReturnType<typeof maille>>(), gm = (g: typeof c.solide) => geos.get(g) ?? geos.set(g, maille(g)).get(g)!
@@ -58,7 +59,7 @@ async function charger() {
 }
 // — Le traceur : modelé à la première utilisation —
 async function traceur() {
-  if (ado) return; const b = await fetch(import.meta.env.BASE_URL + 'gestes.bin').then(x => x.arrayBuffer()); mod = new Modele(tactile ? 4 : 6); ado = new Ado(monde); mouv = new Mouvement(mod, new Gestes(b), monde, new Monde(reliefs)); scene.add(mod.racine); mod.racine.visible = false; const a = ado, pieds = new Vector3(), poudre = (n: number, f: number) => part.eclat(pieds.copy(a.c).addScaledVector(a.n, -.24), a.n, n, f)
+  if (ado) return; const b = await fetch(ressource('gestes.bin')).then(x => x.arrayBuffer()); mod = new Modele(tactile ? 4 : 6); ado = new Ado(monde); mouv = new Mouvement(mod, new Gestes(b), monde, new Monde(reliefs)); scene.add(mod.racine); mod.racine.visible = false; const a = ado, pieds = new Vector3(), poudre = (n: number, f: number) => part.eclat(pieds.copy(a.c).addScaledVector(a.n, -.24), a.n, n, f)
   a.atterrit = (f, g) => { son.impact(g === 'douce' ? f * .5 : f); if (f > 3) poudre(Math.min(40, 4 + f * 2), Math.min(2, .5 + f * .08)); if (g !== 'douce') { secousse = Math.min(1, f * .05); son.effort(g === 'chute' ? 1.6 : 1) } if (g === 'chute') aide('Aïe. Une roulade amortit : garde de la vitesse à l’atterrissage.', 3500) }
   a.plouf = () => { son.plouf(); aide('Plouf ! Retour au sec.'); a.poser(new Vector3(-34, .1, 3)) }; a.accroche = f => { if (!a.impulsion) son.main(); if (f > 4) { son.effort(.8); poudre(8, .6) } }; let fr = 0; a.frotte = () => { if (jeu.t - fr > .07) { fr = jeu.t; son.frotte(); poudre(3, .5) } }
   mouv.ecoute(a); const s = a.saute, fg = a.franchit; a.franchit = g => { fg?.(g); son.tissu(1.4) }; a.saute = g => { s?.(g); if (g !== 'bord') { son.effort(.7); son.tissu() } }; mouv.pas = (v, m) => { son.basket(v, m); if (v > 4.5) poudre(3, .5) }; mouv.prise = (p, n) => { son.main(); part.eclat(p, n, 3, .3) }; mouv.titre = t => { if (jeu.actif) aide(t, 1100); son.tissu(1.6) }
@@ -110,9 +111,26 @@ $('#tsaut').addEventListener('pointerdown', () => { saut = true; tient = true })
 
 // — Menu —
 const menuOuvert = () => !$('#menu').classList.contains('cache')
+const actualiser = document.createElement('button')
+actualiser.id = 'actualiser'
+actualiser.hidden = true
+actualiser.textContent = 'Charger la dernière version'
+window.addEventListener('version-disponible', e => {
+  const revision = (e as CustomEvent<string>).detail
+  actualiser.hidden = false
+  actualiser.onclick = () => {
+    const url = new URL(location.href)
+    url.searchParams.set('v', revision)
+    if (!humain()) url.searchParams.delete('ado')
+    garder()
+    location.replace(url)
+  }
+  if (jeu.actif) aide('Nouvelle version disponible dans le menu Pause.', 6000)
+})
 function menu(o: boolean) {
   if (!jeu.actif && !menuOuvert()) return; const m = $('#menu'); m.classList.toggle('cache', !o); document.body.classList.toggle('pause', o); jeu.actif = !o; T.clear(); if (!o) { if (!tactile) capturer(); cv.focus(); return } document.exitPointerLock?.()
   m.innerHTML = `<h2>Pause</h2><button class="go" data-a="r">Reprendre</button><div class="cols"><div><h3>Personnage</h3><button class="l" data-p="ecureuil" aria-pressed="${!humain()}">L’écureuil</button><button class="l" data-p="ado" aria-pressed="${humain()}">Le traceur</button><h3 style="margin-top:20px">Aller à</h3>${DEPARTS.map((d, i) => `<button class="l" data-l="${i}">${d.nom}</button>`).join('')}</div><div><h3>Lumière</h3>${MOMENTS.map((d, i) => `<button class="l" data-m="${i}" aria-pressed="${i === ciel.index}">${d.nom}</button>`).join('')}<h3 style="margin-top:20px">Réglages</h3><label>Volume <input type="range" id="gson" min="0" max="1" step=".05" value="${reglages.son}"></label><label>Sensibilité <input type="range" id="gsens" min=".3" max="2.5" step=".1" value="${reglages.sens}"></label><label>Qualité <input type="range" id="gq" min="0" max="2" step="1" value="${reglages.qualite}"></label><label>Flou de mouvement <input type="checkbox" id="gflou" ${reglages.flou ? 'checked' : ''}></label><label>Caméra automatique <input type="checkbox" id="gsuivi" ${reglages.suivi ? 'checked' : ''}></label><label>Inverser l’axe vertical <input type="checkbox" id="ginv" ${reglages.inverse ? 'checked' : ''}></label></div><div><h3>Noisettes d’or, ${trouve.size} sur ${NOISETTES.length}</h3><ul style="padding:0">${NOISETTES.map((n, i) => `<li class="${trouve.has(i) ? 'ok' : ''}">${n.nom}</li>`).join('')}</ul>${trouve.size ? '<button class="l" data-a="z">Recommencer la chasse</button>' : ''}</div><div><h3>Commandes</h3><dl>${humain() ? '<dt>ZQSD</dt><dd>courir et grimper</dd><dt>Souris</dt><dd>regarder</dd><dt>Maj</dt><dd>sprinter, courir sur les murs</dd><dt>Espace</dt><dd>sauter, s’élancer d’une prise ; en l’air, figure</dd><dt>F</dt><dd>roue, saut de mains, salto</dd><dt>X</dt><dd>lâcher la paroi</dd><dt>Ctrl</dt><dd>marcher, descendre d’un bord</dd><dt>V</dt><dd>changer de vue</dd><dt>C</dt><dd>devenir l’écureuil</dd><dt>T</dt><dd>changer la lumière</dd><dt>R</dt><dd>revenir au parvis</dd>' : `<dt>ZQSD</dt><dd>courir et grimper</dd><dt>Souris</dt><dd>regarder</dd><dt>Espace</dt><dd>sauter (maintenu : planer)</dd><dt>Maj</dt><dd>sprinter</dd><dt>Ctrl</dt><dd>avancer doucement</dd><dt>V</dt><dd>changer de vue</dd><dt>C</dt><dd>devenir le traceur</dd><dt>Molette</dt><dd>reculer la caméra</dd><dt>T</dt><dd>changer la lumière</dd><dt>R</dt><dd>revenir au parvis</dd>`}</dl></div></div>`
+  m.querySelector('[data-a="r"]')!.after(actualiser)
   m.onclick = e => { const d = (e.target as HTMLElement).dataset; if (d.p) { menu(false); void changer(d.p as 'ado') } else if (d.l) { teleporter(+d.l); menu(false) } else if (d.m) { moment(+d.m); m.querySelectorAll('[data-m]').forEach((q, i) => q.setAttribute('aria-pressed', String(i === ciel.index))) } else if (d.a === 'r') menu(false); else if (d.a === 'z') { trouve.clear(); garder(); compte(); menu(false) } }
   const g = (id: string, f: (v: number) => void) => { $<HTMLInputElement>(id).oninput = e => { f(+(e.target as HTMLInputElement).value); garder() } }; g('#gson', v => { reglages.son = v; son.regler(v) }); g('#gsens', v => { reglages.sens = v }); g('#gq', v => { reglages.qualite = v; plafond = 2; ech = 1; niveau() }); $<HTMLInputElement>('#gflou').onchange = e => { reglages.flou = (e.target as HTMLInputElement).checked; garder(); niveau() }; $<HTMLInputElement>('#gsuivi').onchange = e => { reglages.suivi = (e.target as HTMLInputElement).checked; garder() }; $<HTMLInputElement>('#ginv').onchange = e => { reglages.inverse = (e.target as HTMLInputElement).checked; garder() }; (m.querySelector('[data-a=r]') as HTMLElement).focus()
 }

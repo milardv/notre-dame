@@ -2,7 +2,9 @@
 
 Exploration de l'extérieur de Notre-Dame de Paris dans la peau d'un écureuil roux ou d'un adolescent qui fait du parkour, en vue subjective ou à la troisième personne. Three.js, Vite, TypeScript.
 
-Jouer en ligne : https://milardv.github.io/notre-dame/
+[Jouer en ligne](https://milardv.github.io/notre-dame/) · [Jouer avec le traceur](https://milardv.github.io/notre-dame/?ado)
+
+À l'ouverture, le jeu vérifie la dernière version publiée sur GitHub Pages. Pendant une partie, la mise à jour est proposée dans le menu Pause. La charger relance le jeu et conserve les réglages et les noisettes.
 
     npm install
     npm run dev        # http://127.0.0.1:5201

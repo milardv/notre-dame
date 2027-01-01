@@ -23,3 +23,5 @@ body.pause #hud, body.pause #tactile { visibility: hidden }
 #sources { margin-top: 22px; font-size: 14px; opacity: .75 } #sources a { color: inherit }
 #choix { display: flex; flex-wrap: wrap; gap: 12px; margin: 0 0 22px } #choix button { text-align: left; padding: 12px 20px 13px; border-radius: 4px; background: rgba(20,16,13,.62); box-shadow: inset 0 0 0 1px rgba(246,239,226,.28); transition: background .2s, box-shadow .2s } #choix b { display: block; font-size: 20px; font-weight: 700 } #choix span { font-size: 16px; opacity: .82 } #choix button:hover { background: rgba(40,31,24,.8) } #choix button[aria-pressed=true] { box-shadow: inset 0 0 0 2px var(--or) } #choix button[aria-pressed=true] b { color: var(--or) }
 #tfig { width: 66px; height: 66px; right: max(40px, calc(env(safe-area-inset-right) + 16px)); bottom: 136px; display: none } body.ado #tfig { display: grid }
+#actualiser { align-self: flex-start; padding: 10px 16px; border: 1px solid var(--or); color: var(--or); border-radius: 4px; font-size: 19px; font-weight: 700 }
+#actualiser:hover { background: var(--or); color: var(--encre) }
