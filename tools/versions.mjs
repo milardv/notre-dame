@@ -6,6 +6,7 @@ export default async ({ page, ev, snap }) => {
   const origine = new URL(page.url())
   assert.equal(origine.hostname, '127.0.0.1', 'Exécuter sur le serveur de prévisualisation local')
   const { revision, date } = await ev(() => fetch('./version.json').then(r => r.json()))
+  assert.equal(await ev(() => document.querySelector('#choix [aria-pressed=true]').dataset.p), 'ado')
   const ressources = await ev(() => performance.getEntriesByType('resource').map(e => e.name))
   for (const nom of ['gestes.bin', 'ciel.bin', 'quartier.json', 'tex/pierre.webp']) {
     assert(ressources.some(url => url.endsWith('/' + nom + '?v=' + revision)), nom)
