@@ -11,6 +11,8 @@ export class Prise {
   position = V(); orientation = new Quaternion(); erreur = 0; attente = 0
   de = V(); depart = new Quaternion()
   t = 1; d = .2; ok = false
+  carre = 1
+  ancienneCarre = 1
   s: number; pied: boolean
   constructor(s: number, pied: boolean) { this.s = s; this.pied = pied }
   memoriserPose() { this.de.copy(this.position); this.depart.copy(this.orientation) }
@@ -20,13 +22,17 @@ export class Prise {
   caler(U: Vector3, S: Vector3, N: Vector3) {
     const bord = this.genre === 'bord'
     if (this.pied) {
-      // Pointe et carre interne, talon plus haut sur un joint, à plat sur une marche.
-      const z = N.clone().negate().addScaledVector(S, this.s * (bord ? .28 : .52))
-        .addScaledVector(U, bord ? 0 : -.19).normalize()
-      const x = V().crossVectors(U, z).normalize(), y = V().crossVectors(z, x)
+      // Sur la carre externe, le talon se lève et la cheville s'incline
+      // autour de la pointe. La semelle reste à plat sur une corniche.
+      const externe = this.carre < 0 && !bord
+      const z = N.clone().negate().addScaledVector(S, this.s * (bord ? .28 : externe ? -.19 : .54))
+        .addScaledVector(U, bord ? 0 : externe ? -.37 : -.19).normalize()
+      const x = V().crossVectors(U, z).normalize()
+      if (!bord) x.applyAxisAngle(z, this.s * (externe ? -.28 : .13))
+      const y = V().crossVectors(z, x)
       this.rotation.setFromRotationMatrix(repere.makeBasis(x, y, z))
       this.cible.copy(this.p).addScaledVector(z, bord ? -.145 : -.21)
-        .addScaledVector(y, bord ? .095 : .055).addScaledVector(x, -this.s * .005)
+        .addScaledVector(y, bord ? .095 : .055).addScaledVector(x, -this.s * (externe ? .028 : .005))
     } else {
       const x = this.f.clone().multiplyScalar(this.s)
       const z = V().crossVectors(x, this.n).normalize(), y = V().crossVectors(z, x)

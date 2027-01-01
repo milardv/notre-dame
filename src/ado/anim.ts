@@ -5,6 +5,7 @@ import type { Ado, Geste } from './corps.ts'
 import type { Modele } from './modele.ts'
 import { phase } from './parcours.ts'
 import { Prise, degager } from './appuis.ts'
+import { ASSISE, jointMontant } from '../pierre.ts'
 import { Drap } from './drap.ts'
 import { CAP, Globale, HB, I, NB, PAR, Pose } from './squelette.ts'
 
@@ -101,7 +102,18 @@ export class Mouvement {
     // Mains et pieds sur la pierre
     this.poids += ((c.mode === 'mur' && !c.courtMur ? 1 : c.mode === 'sol' && c.hisse < .42 ? 1 - lis(c.hisse / .42) : 0) - this.poids) * (1 - Math.exp(-(c.mode === 'mur' ? 13 : 16) * dt)); if (this.poids > .02 && !c.courtMur && (c.mur || c.mode === 'sol') && !a) this.membres(c, this.poids); if (c.mode === 'geste') this.appui(c, c.geste!)
     // Doigts
-    for (const [k, n, s] of [[0, 'G', -1], [1, 'D', 1]] as const) { const h = this.pr[k], tient = (c.mode === 'mur' && !c.courtMur || c.mode === 'sol' && c.hisse < .3) && !a && this.quelle !== -s, [f1, f2] = tient ? this.doigts(h) : [poing * 1.35, poing * 1.5], kf = 1 - Math.exp(-(tient ? 30 : 14) * dt); this.poing[k] += (f1 - this.poing[k]) * kf; this.poing2[k] += (f2 - this.poing2[k]) * kf; const f = this.poing[k]; P.q[I['doigtA' + n]].setFromAxisAngle(V(0, 0, 1), s * f); P.q[I['doigtB' + n]].setFromAxisAngle(V(0, 0, 1), s * this.poing2[k]); P.q[I['pouce' + n]].setFromAxisAngle(V(0, 1), s * f * -.42) }
+    for (const [k, n, s] of [[0, 'G', -1], [1, 'D', 1]] as const) {
+      const grimpe = (c.mode === 'mur' && !c.courtMur || c.mode === 'sol' && c.hisse < .3) && !a
+      const libre = grimpe && this.quelle === -s
+      const [f1, f2] = libre ? [.17, .24] : grimpe ? this.doigts(this.pr[k]) : [poing * 1.35, poing * 1.5]
+      const kf = 1 - Math.exp(-(grimpe ? 30 : 14) * dt)
+      this.poing[k] += (f1 - this.poing[k]) * kf
+      this.poing2[k] += (f2 - this.poing2[k]) * kf
+      const f = this.poing[k]
+      P.q[I['doigtA' + n]].setFromAxisAngle(V(0, 0, 1), s * f)
+      P.q[I['doigtB' + n]].setFromAxisAngle(V(0, 0, 1), s * this.poing2[k])
+      P.q[I['pouce' + n]].setFromAxisAngle(V(0, 1), s * f * -.42)
+    }
     if (c.mode === 'sol') c.piedAppel = this.g.P[I.piedG].z > this.g.P[I.piedD].z ? 1 : -1
     else if (c.mur) c.piedAppel = this.g.P[I.piedG].y > this.g.P[I.piedD].y ? 1 : -1
     this.m.appliquer(P); this.g.de(P); this.drap.maj(dt, this.g, c.pr, c.qr); this.oeil.set(0, .075, .1).applyQuaternion(this.g.Q[I.tete]).add(this.g.P[I.tete]).applyQuaternion(c.qr).add(c.pr); if (c.mode === 'mur' && !c.courtMur) this.oeil.addScaledVector(c.nl, .16 * this.poids).addScaledVector(c.haut(), .03); void NB
@@ -315,7 +327,9 @@ export class Mouvement {
           const arc = 4 * u * (1 - u)
           cible.lerp(this.local(p.position, c), 1 - lis(u))
           cible.y += .10 * arc
-          cible.z -= .105 * arc
+          cible.z -= .125 * arc
+          // Contourner le nez de la main courante avant de rabattre la paume.
+          if (g.rampe && cible.y < bord.y + .034) cible.z = Math.min(cible.z, bord.z - .048)
           this.q2.slerp(p.orientation.clone().premultiply(this.qi), 1 - lis(u))
         }
         if (!hisse && t < entree + .055) cible.y += (f === 'passe' ? .25 : .145) * 4 * w * (1 - w)
@@ -457,25 +471,59 @@ export class Mouvement {
     return choix
   }
 
+  // La pointe monte la première. Le bras opposé se déplie une fois le
+  // pied chargé. À l'entrée du mur, dégager la chaussure la plus basse.
+  private prochainVertical(c: Ado, U: Vector3) {
+    const p = this.pr[this.dernier]
+    const bas = this.pr[2].p.dot(U) < this.pr[3].p.dot(U) ? 2 : 3
+    // En inversant le sens juste après une désescalade, il faut parfois
+    // remonter le pied qu'on vient de poser avant de pouvoir se hisser.
+    if (!p || this.pr[bas].p.dot(U) < c.c.dot(U) - .93) return bas
+    return p.pied ? (p.s > 0 ? 1 : 0) : (p.s > 0 ? 2 : 3)
+  }
+  private relais = .5
+  private vertical = 0
+  private charge = 0
+  private pousse = 0
   private jambeAppel = 0
   private grimpe(dt: number, c: Ado, P: Pose) {
     const U = c.haut(), N = c.nl, S = V().crossVectors(N, U).normalize()
     const du = c.v.dot(U), ds = c.v.dot(S), vit = Math.hypot(du, ds)
     const saute = c.bond > .06, glisse = du < -3.4, pend = lis((-N.y - .25) * 2.4)
     const [HG, HD, PG, PD] = this.pr
-    const viser = (p: Prise, y: number, x: number) => {
-      this.viser(p, c, U, S, N, y, x, glisse || saute)
+    const viser = (p: Prise, y: number, x: number, vertical = false) => {
+      this.viser(p, c, U, S, N, y, x, glisse || saute, vertical)
+      if (p.pied) {
+        p.ancienneCarre = p.carre
+        const largeur = p.p.clone().sub(c.c).dot(S) * p.s
+        const autre = p.s > 0 ? PD : PG
+        // Une pointe décalée permet de présenter la carre externe. Ne
+        // rentrer qu'un genou et conserver l'autre en opposition.
+        const jambe = this.g.P[p.s > 0 ? I.cuisseG : I.cuisseD].distanceTo(this.g.P[p.s > 0 ? I.piedG : I.piedD])
+        if (p.genre !== 'joint' || saute || glisse) p.carre = 1
+        else if (jambe > .715) {
+          p.carre = vertical && autre.carre > 0 && largeur > .29 && largeur < .36 && Math.abs(N.y) < .09 ? -1 : 1
+        }
+      }
       p.caler(U, S, N)
+      if (!saute && !glisse && !c.impulsion) this.aPortee(p, c, U, S, N)
     }
     const debut = this.te === 0 || (!saute && !this.enBond && this.pr.every(p => p.p.distanceToSquared(c.c) > 4.84))
     if (debut || glisse) {
+      this.relais = .5
+      this.vertical = this.charge = this.pousse = this.bal = this.piv = this.bas = 0
       this.enBond = false; this.dernier = -1; this.avance = 0; this.pause = this.sec = this.quelle = 0
       for (const p of this.pr) {
-        viser(p, p.pied ? .07 - .08 * p.s : .095 * p.s, 0)
+        p.carre = 1
+        viser(p, p.pied ? .012 - .095 * p.s : .01 + .098 * p.s, p.pied ? 0 : -.06 * p.s)
         p.memoriser(); p.t = 1; p.erreur = p.attente = 0
       }
     }
-    const rapide = lis((vit - .54) / .38)
+    const rapide = lis((vit - .47) / .31)
+    const monte = du > .075 && du > 1.65 * Math.abs(ds) && Math.abs(N.y) < .48 && !c.impulsion && !saute && !c.chat
+    // Un changement de main et un de pied par demi-assise de pierre.
+    const pasVertical = ASSISE / 2 + rapide * .034
+    const intervalle = monte ? pasVertical * (this.pr[this.dernier]?.pied ? this.relais : 1 - this.relais) : .106 + rapide * .01
     const duree = bor(.099 / Math.max(.1, vit), .155, .34)
     if (c.impulsion && !saute) {
       // Un pied bloque la course. L'autre se replace plus haut, avant que
@@ -514,10 +562,9 @@ export class Mouvement {
         }
       }
       this.enBond = saute; this.avance = 0
-    } else if (!glisse && this.sec < .04) {
+    } else if (!glisse && !this.sec) {
       // La cadence dépend de la distance parcourue, même à faible fréquence
       // d'affichage. Seul le sprint permet un recouvrement des gestes.
-      const intervalle = .106 + rapide * .01
       this.avance = Math.min(intervalle * 1.6, this.avance + vit * dt)
       // À un changement de face, ramener en priorité le membre qui n'a
       // plus d'appui, même si le joueur s'arrête au milieu du mouvement.
@@ -525,16 +572,43 @@ export class Mouvement {
       const pas = this.avance >= intervalle && vit > .075
       if ((pas || perdu >= 0) && this.pr.every(p => p.t >= 1 - .34 * rapide)) {
         const dy = du / Math.max(.075, vit), dx = ds / Math.max(.075, vit)
-        const i = perdu >= 0 ? perdu : this.prochain(c, U, S, N, dy, dx), p = this.pr[i]
+        const i = perdu >= 0 ? perdu : monte ? this.prochainVertical(c, U) : this.prochain(c, U, S, N, dy, dx)
+        const p = this.pr[i]
         if (perdu >= 0) p.memoriserPose()
         else p.memoriser()
-        const avance = perdu >= 0 ? .09 : .22 + rapide * .055
-        viser(p, dy * avance, dx * avance)
-        p.t = 0; p.d = perdu >= 0 ? .14 : duree * (p.pied ? .91 : 1)
+        if (monte && perdu < 0) {
+          // Prévoir la hauteur du bassin à la fin de la poussée. La main
+          // haute reste tendue, le pied aval reste en place jusqu'au relais.
+          const reste = pasVertical * (p.pied ? 1 : 1 - this.relais) - (this.avance - intervalle)
+          const devant = (p.pied ? .42 : .32) * dx
+          viser(p, reste * dy + (p.pied ? -.013 + rapide * .042 : .176), devant + (p.pied ? .074 : .005) * p.s, true)
+          if (p.pied) {
+            // Si la main opposée est basse, lui réserver davantage de
+            // temps. Un haut placement de pied demande l'inverse.
+            const main = p.s > 0 ? HD : HG
+            const hauteur = p.cible.clone().sub(p.de).dot(U)
+            const prise = main.p.clone().sub(c.c).dot(U)
+            this.relais = bor(.49 + .32 * (hauteur - .4) + .27 * (prise - .8), .415, .565)
+          }
+        } else {
+          const avance = perdu >= 0 ? .09 : .22 + rapide * .055
+          viser(p, dy * avance, dx * avance)
+        }
+        p.t = 0
+        if (perdu >= 0) p.d = .14
+        else if (monte) {
+          const temps = pasVertical * (p.pied ? this.relais : 1 - this.relais) / vit
+          const geste = bor(.56 + .75 * p.cible.distanceTo(p.de), .61, .94)
+          p.d = bor(temps * geste, .155, .4)
+        } else p.d = duree * (p.pied ? .91 : 1)
         p.attente = p.d + (perdu >= 0 ? .42 : .12)
         this.dernier = i; this.avance = Math.max(0, this.avance - intervalle)
       }
-    } else this.avance = 0
+    } else {
+      // Pendant le retour de la main au repos, le corps recommence déjà
+      // à avancer. Relancer le pas dès que les quatre appuis sont repris.
+      this.avance = glisse ? 0 : Math.min(intervalle, this.avance + vit * dt)
+    }
     for (const p of this.pr) {
       p.attente -= dt
       if (p.t >= 1) continue
@@ -548,8 +622,12 @@ export class Mouvement {
     // Secouer une main seulement si les trois autres appuis sont établis.
     this.pause = vit < .055 && !saute && this.pr.every(p => p.ok && p.t >= 1 && p.erreur < .045) ? this.pause + dt : 0
     const cy = this.pause % 8, repos = lis((cy - 3) / .6) * lis((6 - cy) / .65)
-    if (repos > 0) this.quelle = Math.floor(this.pause / 8) % 2 ? -1 : 1
-    this.sec = Math.max(repos, this.sec - dt * 4.8)
+    if (repos > 0 && !this.quelle) {
+      // Rester suspendu au bras le plus haut quand les prises sont décalées.
+      const denivele = HG.cible.dot(U) - HD.cible.dot(U)
+      this.quelle = Math.abs(denivele) > .085 ? -Math.sign(denivele) : Math.floor(this.pause / 8) % 2 ? -1 : 1
+    }
+    this.sec = Math.max(repos, this.sec - dt * 2.85)
     if (!this.sec) this.quelle = 0
 
     // Décharger le pied libre, fléchir puis pousser sur l'autre jambe.
@@ -558,7 +636,7 @@ export class Mouvement {
     const main = HG.t < 1 ? HG : HD.t < 1 ? HD : null
     const pied = PG.t < 1 ? PG : PD.t < 1 ? PD : null
     const preparation = saute || glisse || c.impulsion || vit < .075 ? 0 : lis((this.avance - .065) / .046)
-    const suivant = preparation ? this.pr[this.prochain(c, U, S, N, du / vit, ds / vit)] : null
+    const suivant = preparation ? this.pr[monte ? this.prochainVertical(c, U) : this.prochain(c, U, S, N, du / vit, ds / vit)] : null
     // Le bassin se déplace vers le pied porteur avant de libérer l'autre.
     const porteur = pied ? -pied.s : main ? -main.s : this.dernier >= 0 ? -this.pr[this.dernier].s : 0
     const appui = suivant ? porteur - (suivant.s + porteur) * preparation : porteur
@@ -568,23 +646,48 @@ export class Mouvement {
     const haut = bor((niveau(HG) - niveau(HD)) * 2.8, -1, 1)
     const appuiRepos = -this.quelle * this.sec
     const kr = 1 - Math.exp(-10 * dt), effort = bor(vit / .28)
-    this.bal += ((appui * .103 * effort + appuiRepos * .075) - this.bal) * kr
-    this.piv += ((-.31 * haut - .12 * allonge + .18 * appuiRepos) - this.piv) * kr
+    // Le contrôleur se déplace régulièrement, mais le bassin attend le
+    // nouveau pied avant de monter. Le décalage se résorbe à chaque pas.
+    const mobile = this.pr[this.dernier]
+    const s = mobile ? (mobile.pied ? mobile.s : -mobile.s) : 0
+    const fraction = bor(this.avance / (pasVertical * (mobile?.pied ? this.relais : 1 - this.relais)))
+    const phase = ((mobile?.pied ? 0 : 1) + fraction) * .5
+    const transfert = lis((phase - .23) / .47)
+    const extension = lis((phase - .36) / .59)
+    const k = 1 - Math.exp(-19 * dt)
+    this.vertical += ((monte && mobile ? 1 : 0) - this.vertical) * kr
+    const v = this.vertical, ordinaire = 1 - v
+    const appuiHaut = s > 0 ? PG : PD, appuiBas = s > 0 ? PD : PG
+    const aplomb = (p: Prise) => bor(p.cible.clone().sub(c.c).dot(S) * .59, -.139, .139)
+    const poids = aplomb(appuiBas) * (1 - transfert) + aplomb(appuiHaut) * transfert
+    const reposPied = aplomb(niveau(PG) > niveau(PD) ? PG : PD) * (1 - effort) * (1 - this.sec)
+    this.charge += (s * (2 * transfert - 1) * v - this.charge) * k
+    this.pousse += (Math.sin(Math.PI * extension) * v - this.pousse) * k
+    this.bal += ((appui * .103 * effort * ordinaire + appuiRepos * .075 + poids * v + reposPied * .69) - this.bal) * k
+    const tourne = s * (2 * lis((phase - .22) / .55) - 1)
+    this.piv += ((-.31 * haut - .12 * allonge) * ordinaire + .18 * appuiRepos
+      + tourne * (appuiHaut.carre < 0 ? .68 : .5) * v - this.piv) * k
     const flexion = -.045 * charge + .035 * Math.abs(allonge) * Math.sign(du)
-    this.bas += ((-.088 * (1 - effort) + flexion) - this.bas) * kr
+    const distance = mobile?.pied ? fraction * this.relais : this.relais + fraction * (1 - this.relais)
+    const montee = pasVertical * (extension - distance)
+    this.bas += ((-.088 * (1 - effort) + flexion * ordinaire + montee * v) - this.bas) * k
     const ch = Math.sin(bor(c.chat / .42) * Math.PI), bond = saute ? bor(1 - c.bond / .5) : 0
     // Garder du dégagement devant un meneau en saillie.
     const relief = Math.max(0, ...this.pr.map(p => p.p.clone().sub(c.c).dot(N) + .21))
     this.recul += (Math.min(.15, relief) - this.recul) * kr
     const souffle = Math.sin(this.t * 1.7) * .006
     P.p.set(this.bal * (1 - pend), .93 + souffle + this.bas - .16 * ch - (glisse ? .12 : 0),
-      -.041 - this.recul - .042 * charge + .032 * Math.abs(allonge) - .14 * Math.sin(bond * Math.PI) - pend * .12)
-    this.os(0, .13 + .16 * pend, this.piv, -.10 * haut)
-    this.os(I.torse, -.065, -this.piv * .38, .13 * haut)
-    this.os(I.poitrine, -.055, -this.piv * .32 - .1 * allonge, .115 * haut + .08 * allonge)
+      -.041 - this.recul - .042 * charge + .032 * Math.abs(allonge) - .14 * Math.sin(bond * Math.PI)
+      - pend * .12 + v * .052 + .046 * this.pousse)
+    // La hanche entre sous la prise, l'épaule opposée monte. Répartir
+    // l'inclinaison entre le bassin, le dos et les clavicules.
+    const epaule = haut * (1 - .5 * v) - this.charge * .5
+    this.os(0, .13 + .16 * pend - .09 * v, this.piv, -.10 * haut * ordinaire + .265 * this.charge)
+    this.os(I.torse, -.065 + .064 * v, -this.piv * .25, .13 * epaule - .115 * this.charge)
+    this.os(I.poitrine, -.055 + .053 * v, -this.piv * .22 - .1 * allonge, .115 * epaule + .08 * allonge - .103 * this.charge)
     for (const [n, s] of [['G', 1], ['D', -1]] as const) {
       const moi = this.quelle === s ? this.sec : 0, tr = Math.sin(this.t * 23 + s) * .12 * moi
-      const levee = bor(s * (haut * .65 + allonge * .55))
+      const levee = bor(s * (epaule * .96 + allonge * .45))
       this.os(I['clav' + n], 0, -s * .12 * levee, s * (.115 + .29 * levee - .28 * moi))
       P.q[I['bras' + n]].identity()
       this.os(I['bras' + n], 0, s * (-.6 + .75 * moi), s * (.7 - 2.05 * moi))
@@ -595,9 +698,10 @@ export class Mouvement {
     }
     // La tête s'écarte des saillies
     let but = 0; for (const a of [0, .28, .55, .85, 1.1]) { const d = U.clone().multiplyScalar(Math.cos(a)).addScaledVector(N, Math.sin(a)), h = c.c.clone().addScaledVector(d, .72); but = a; if (!this.w.rayon(c.c, d, .84) && !this.w.proche(h, .2)) break } this.penche += (but - this.penche) * (1 - Math.exp(-7 * dt)); this.os(0, -this.penche, 0, 0)
-    // Regarder aussi le placement des pieds en désescalade.
-    const vue = main ?? (du < -.1 ? pied : null)
-    const anticipe = suivant && (!suivant.pied || du < -.1) && preparation > .25
+    // Un coup d'œil au pied qui monte, puis l'œil précède la main.
+    // En désescalade, suivre la pointe jusqu'au contact.
+    const vue = main ?? (du < -.1 || (monte && pied && pied.t < .46) ? pied : null)
+    const anticipe = suivant && (monte || !suivant.pied || du < -.1) && preparation > .25
     if (anticipe || vue) {
       const point = anticipe ? this.ideal(suivant, c, U, S, N, .24 * du / vit, .24 * ds / vit) : vue!.p
       const l = this.local(point, c).sub(V(0, 1.55, 0))
@@ -605,11 +709,13 @@ export class Mouvement {
     } else if (this.pause > .8) this.vb.set(Math.sin(this.t * .5) * .5, -.25 + Math.sin(this.t * .37) * .3, 0)
     else this.vb.set(bor(ds, -.6, .6), -bor(du, -.55, .55), 0)
     this.pend = pend
-  } private recul = 0; private penche = 0; private pend = 0; private pause = 0; private quelle = 0; private sec = 0; private piv = 0; private bas = 0
+  }
+  private recul = 0; private penche = 0; private pend = 0
+  private pause = 0; private quelle = 0; private sec = 0; private piv = 0; private bas = 0
   /** Point visé : au-dessus de la tête pour les mains, buste penché compris ; sous le bassin pour les pieds. */
   private ideal(p: Prise, c: Ado, U: Vector3, S: Vector3, N: Vector3, du: number, ds: number) { const a = p.pied ? 0 : this.penche, h = p.pied ? -.70 + .24 * lis(c.chat / .3) + .21 * lis((-N.y - .15) * 2) : .94 + .04 * lis(c.chat / .3); return V().copy(c.c).addScaledVector(U, h * Math.cos(a) + du).addScaledVector(N, h * Math.sin(a) - .2 * Math.cos(a)).addScaledVector(S, p.s * (p.pied ? .235 : .265) + ds) }
   /** Cherche autour du point idéal une corniche, une arête ou une colonnette ; sinon les doigts vont dans le joint le plus proche. */
-  private viser(p: Prise, c: Ado, U: Vector3, S: Vector3, N: Vector3, du: number, ds: number, vite = false) {
+  private viser(p: Prise, c: Ado, U: Vector3, S: Vector3, N: Vector3, du: number, ds: number, vite = false, vertical = false) {
     const i = this.ideal(p, c, U, S, N, du, ds), h = this.w.proche(i, .75); if (!h) { p.p.copy(i); p.n.copy(N); p.f.copy(U); p.genre = 'joint'; p.ok = false; return } const sp = h.point.clone(), d0 = V().copy(sp).sub(c.c).dot(N); p.ok = true
     const plan = i.clone().addScaledVector(N, d0 - V().copy(i).sub(c.c).dot(N)), epaule = c.c.clone().addScaledVector(U, p.pied ? du * .6 : .48 * Math.cos(this.penche) + du * .67).addScaledVector(N, p.pied ? 0 : .48 * Math.sin(this.penche)).addScaledVector(S, p.s * (p.pied ? .09 : .17) + ds * .67), long = p.pied ? .82 : .63, o = V(), nU = V().copy(U).negate(); let best = p.pied ? .3 : .36, tr: { q: Vector3; n: Vector3; g: Prise['genre'] } | null = null
     if (!vite) {
@@ -636,41 +742,146 @@ export class Mouvement {
     // Pierre en travers du bras : c'est elle qu'on saisit
     const ob = tr ? null : this.voie(epaule, V().copy(sp).addScaledVector(V().copy(epaule).sub(sp).normalize(), .02)); if (ob) { sp.copy(ob.point); const m = ob.face!.normal; i.copy(sp).addScaledVector(m, m.dot(V().copy(epaule).sub(sp)) < 0 ? -.2 : .2).addScaledVector(N, -.22) }
     if (tr) { p.p.copy(tr.q); p.genre = tr.g; if (tr.g === 'bord') { p.f.copy(U).multiplyScalar(.8).addScaledVector(N, -.6); p.n.copy(U).multiplyScalar(.6).addScaledVector(N, .8) } else { p.n.copy(tr.n); p.f.copy(U).multiplyScalar(.72).addScaledVector(N, -.7) } }
-    else { const n = i.clone().addScaledVector(N, .22).sub(sp); if (n.lengthSq() > 1e-4) n.normalize(); else n.copy(N); n.lerp(N, .5).normalize(); p.genre = 'joint'; p.p.copy(sp); if (Math.abs(n.y) < .3 && !vite) { const y = Math.round(sp.y / .4) * .4, q = sp.clone().setY(y).addScaledVector(N, .15), r = this.w.rayon(q, V().copy(N).negate(), .3); if (r && Math.abs(y - sp.y) < (p.pied ? .055 : .09) && (p.pied || y - c.c.y < 1.18) && r.point.distanceTo(epaule) < long + .03) p.p.copy(r.point) } p.n.copy(n); p.f.copy(U).addScaledVector(n, -U.dot(n)); if (p.f.lengthSq() < .05) p.f.copy(N).negate().addScaledVector(n, N.dot(n)) }
+    else {
+      const n = i.clone().addScaledVector(N, .22).sub(sp)
+      if (n.lengthSq() > 1e-4) n.normalize()
+      else n.copy(N)
+      n.lerp(N, .5).normalize()
+      p.genre = 'joint'; p.p.copy(sp); p.n.copy(n)
+      p.f.copy(U).addScaledVector(n, -U.dot(n))
+      if (p.f.lengthSq() < .05) p.f.copy(N).negate().addScaledVector(n, N.dot(n))
+      if (Math.abs(n.y) < .3 && !vite) {
+        if (vertical && Math.abs(N.y) < .045 && n.dot(N) > .99 && !ob) {
+          this.chercherJoint(p, c, N, S)
+        } else {
+          const y = Math.round(sp.y / ASSISE) * ASSISE
+          const q = sp.clone().setY(y).addScaledVector(N, .15), r = this.w.rayon(q, V().copy(N).negate(), .3)
+          if (r && Math.abs(y - sp.y) < (p.pied ? .055 : .09) && (p.pied || y - c.c.y < 1.18)
+            && r.point.distanceTo(epaule) < long + .03) p.p.copy(r.point)
+        }
+      }
+    }
     p.f.addScaledVector(p.n, -p.f.dot(p.n)).normalize()
+  }
+  /** Une projection sur la pierre la plus proche peut viser l'autre côté
+   * d'une corniche ou le fond d'un creux. Chercher alors un contact
+   * intermédiaire, en vérifiant la portée au poignet ou à la cheville. */
+  private aPortee(p: Prise, c: Ado, U: Vector3, S: Vector3, N: Vector3) {
+    const d = p.pied ? 0 : .49
+    const origine = c.c.clone().addScaledVector(S, p.s * (p.pied ? .09 : .17))
+      .addScaledVector(U, d * Math.cos(this.penche)).addScaledVector(N, d * Math.sin(this.penche))
+      .addScaledVector(c.v, Math.min(.25, .1 / Math.max(.1, c.vit)))
+    const limite = p.pied ? .81 : .565
+    if (p.ok && p.cible.distanceTo(origine) <= limite) return
+    const cible = p.p.clone(), rayon = N.clone().negate()
+    const candidat = new Prise(p.s, p.pied)
+    let meilleur = p.ok ? p.cible.distanceTo(origine) - limite : Infinity
+    for (const h of (p.pied ? [-.64, -.49, -.34] : [.51, .38, .23])) {
+      const o = origine.clone().addScaledVector(U, h).addScaledVector(N, .21)
+      for (const largeur of [.095, 0, .195]) {
+        const r = this.w.rayon(o.clone().addScaledVector(S, p.s * largeur), rayon, .83)
+        if (!r?.face || Math.abs(r.face.normal.dot(N)) < .55) continue
+        candidat.p.copy(r.point)
+        candidat.n.copy(r.face.normal)
+        if (candidat.n.dot(N) < 0) candidat.n.negate()
+        candidat.f.copy(U).addScaledVector(candidat.n, -candidat.n.dot(U)).normalize()
+        candidat.carre = p.carre
+        candidat.caler(U, S, N)
+        const cout = Math.max(0, candidat.cible.distanceTo(origine) - limite)
+          + .12 * cible.distanceTo(r.point)
+        if (cout >= meilleur || this.voie(origine, candidat.cible)) continue
+        meilleur = cout
+        p.p.copy(candidat.p); p.f.copy(candidat.f); p.n.copy(candidat.n)
+        p.genre = 'joint'; p.ok = true
+        p.caler(U, S, N)
+      }
+    }
+  }
+  /** Les lits de pierre sont espacés de 40 cm. Entre deux assises, viser
+   * une fente verticale accessible, sinon laisser le pied en adhérence. */
+  private chercherJoint(p: Prise, c: Ado, N: Vector3, S: Vector3) {
+    const a = Math.round(Math.atan2(N.z, N.x) * 4 / Math.PI) * Math.PI / 4
+    const tangent = V(Math.sin(a), 0, -Math.cos(a))
+    const dx = jointMontant(p.p.dot(tangent), p.p.y) / tangent.dot(S)
+    const lateral = p.p.clone().sub(c.c).dot(S) * p.s
+    const dy = Math.floor((p.p.y + (p.pied ? .11 : .033)) / ASSISE) * ASSISE - p.p.y
+    const montant = Math.abs(dx) < (p.pied ? .118 : .145) && lateral + dx * p.s > (p.pied ? .14 : .21)
+      && Math.abs(dy) > (p.pied ? .055 : .11)
+    if (!montant && p.pied && dy < -.012) return
+    // Sur un lit horizontal, décaler les doigts ou la pointe vers le
+    // bord du bloc sans chercher un joint montant hors de portée.
+    const bord = bor(dx, -.16, .16) * (p.pied ? .32 : .22)
+    const q = p.p.clone().addScaledVector(S, montant ? dx : bord)
+    if (!montant) q.y += dy
+    const r = this.w.rayon(q.addScaledVector(N, .12), N.clone().negate(), .24)
+    if (!r || Math.abs(r.distance - .12) > .025) return
+    p.p.copy(r.point)
+    // La main prend la fente de côté, pouce vers l'intérieur.
+    if (!p.pied) p.f.addScaledVector(S, p.s * (montant ? .46 : -.11)).normalize()
   }
   /** Premier obstacle entre l'épaule et un point ; rien si la voie est libre. */
   private voie(a: Vector3, b: Vector3) { const d = b.clone().sub(a), l = d.length(); if (l < .08) return null; const r = this.w.rayon(a, d.divideScalar(l), l - .05); return r && r.distance > .02 && r.face ? r : null }
   /** Doigts : [première phalange, seconde], ouverts pendant le trajet, refermés sur la prise. */
-  private doigts(p: Prise): [number, number] { const F: Record<Prise['genre'], [number, number]> = { bord: [1.12, .42], arete: [.62, .62], joint: [.18, .54] }, [a, b] = F[p.genre], q = p.t < 1 ? lis((p.t - .72) / .24) : 1, o = p.t < .2 ? 1 - lis(p.t / .2) : 0, w = Math.max(q, o); return [.1 + (a - .1) * w, .18 + (b - .18) * w] }
+  private doigts(p: Prise): [number, number] { const F: Record<Prise['genre'], [number, number]> = { bord: [1.12, .42], arete: [.62, .62], joint: [.36, .58] }, [a, b] = F[p.genre], q = p.t < 1 ? lis((p.t - .72) / .24) : 1, o = p.t < .2 ? 1 - lis(p.t / .2) : 0, w = Math.max(q, o); return [.1 + (a - .1) * w, .18 + (b - .18) * w] }
   private membres(c: Ado, w: number) {
     const ext = c.nl.clone().applyQuaternion(this.qi), haut = c.haut().applyQuaternion(this.qi)
     const cibles = this.pr.map(p => {
       const s = p.s, n = s > 0 ? 'G' : 'D', pied = p.pied
-      const t = bor(p.t), u = lis(t), arc = 16 * t * t * (1 - t) * (1 - t)
+      const t = bor(p.t), pivot = pied && p.ancienneCarre !== p.carre
+      const u = pivot ? lis((t - .16) / .84) : lis(t)
+      const arc = 16 * t * t * (1 - t) * (1 - t)
+      const repos = !pied && this.quelle === s ? lis(this.sec) : 0
       const point = this.local(p.de.clone().lerp(p.cible, u), c)
       // Le pied se décolle avant de monter, puis se pose de haut en bas.
       // La main décrit une courbe plus courte et les doigts s'ouvrent.
       point.addScaledVector(ext, arc * (c.bond > 0 ? .24 : pied ? .092 : .075))
-        .addScaledVector(haut, arc * (pied ? .058 : .048))
+        .addScaledVector(haut, arc * (pivot ? .058 * lis((t - .21) / .3) : pied ? .058 : .048))
       point.x += s * arc * (pied ? .055 : .036)
       const rotation = p.depart.clone().slerp(p.rotation, u).premultiply(this.qi)
       if (pied) rotation.multiply(this.q2.setFromAxisAngle(V(1), .26 * arc))
+      else rotation.multiply(this.q2.setFromAxisAngle(V(0, 0, 1), -s * .28 * arc))
       let poids = (c.impulsion ? 1 : w) * (p.ok ? 1 : .32)
       if (pied) poids *= c.mur ? (p.ok ? 1 : 1 - this.pend) : 0
-      else if (this.quelle === s) poids *= 1 - this.sec
+      else if (repos) {
+        // La main libre descend à côté du buste et se détend. En repartant,
+        // le poignet remonte par le même arc sans traverser l'épaule.
+        const tremble = Math.sin(22 * this.t) * repos
+        const hanche = this.g.P[I['bras' + n]].clone().add(V(s * .157, -.44 + .023 * tremble, .026))
+        point.lerp(hanche, repos)
+        point.x += s * .22 * 4 * repos * (1 - repos)
+        const libre = this.q2.setFromAxisAngle(V(0, 0, 1), -s * (1.34 + tremble * .19))
+        rotation.slerp(libre, repos)
+      }
       if (c.mode === 'sol') {
         if (point.y > 1.2) poids = 0
         base(V(0, 0, s), V(0, 1), rotation)
       }
       const os = pied ? [I['cuisse' + n], I['tibia' + n], I['pied' + n]] : [I['bras' + n], I['avb' + n], I['main' + n]]
-      return { p, point, rotation, poids, os, arc }
+      return { p, point, rotation, poids, os, arc, repos }
     })
     // Avant de plier chaque membre, rapprocher le bassin des appuis en
     // limite d'extension. La correction est commune aux quatre chaînes.
     if (c.mur && !c.courtMur && c.bond <= 0) {
+      // À bout de bras, l'omoplate accompagne le poignet. Faire pivoter
+      // la clavicule avant d'entraîner le bassin et de décoller un pied.
+      let reajuste = false
+      for (const { p, point, os, poids } of cibles) {
+        if (p.pied || !p.ok || poids < .5) continue
+        const epaule = this.g.P[os[0]], clav = PAR[os[0]]
+        const bras = point.clone().sub(epaule)
+        const effort = lis((bras.length() - .433) / .11) * poids
+        if (!effort) continue
+        const a = epaule.clone().sub(this.g.P[clav]).normalize()
+        const axe = V().crossVectors(a, bras.normalize())
+        if (axe.lengthSq() < 1e-6) continue
+        const rotation = new Quaternion().setFromAxisAngle(axe.normalize(), effort * .42)
+        const parent = this.g.Q[PAR[clav]]
+        this.pose.q[clav].premultiply(parent.clone().invert().multiply(rotation).multiply(parent))
+        reajuste = true
+      }
+      if (reajuste) this.g.de(this.pose)
       const delta = V(), d = V()
-      for (let j = 0; j < 3; j++) for (const { p, os, point, poids, arc } of cibles) {
+      for (let j = 0; j < 5; j++) for (const { os, point, poids, arc } of cibles) {
         const [a, b, e] = os, G = this.g.P
         const longueur = (G[a].distanceTo(G[b]) + G[b].distanceTo(G[e])) * .985
         d.copy(point).sub(G[a]).sub(delta)
@@ -680,10 +891,36 @@ export class Mouvement {
       delta.clampLength(0, .13 + .045 * lis(this.recul / .12))
       this.pose.p.add(delta); this.g.de(this.pose)
     }
-    for (const { p, point, rotation, poids, os, arc } of cibles) {
+    for (const { p, point, rotation, poids, os, arc, repos } of cibles) {
       const [a, b, e] = os, s = p.s
-      const pole = p.pied ? V(s * (1.1 + arc * .35), .24, .52) : V(s * .57, -.94, -.48)
-      const paroi = c.mur && p.ok ? { n: ext, p: point.clone().addScaledVector(ext, -(p.pied ? .173 : .055)), marge: p.pied ? .108 : .075 } : undefined
+      // Garder les coudes sous les poignets. Quand la chaussure change
+      // de carre, pivoter la jambe au décollement, encore en extension.
+      const axe = point.clone().sub(this.g.P[a])
+      let pole: Vector3
+      if (p.pied) {
+        const pivot = lis(p.t / .43)
+        const carre = p.ancienneCarre + (p.carre - p.ancienneCarre) * pivot
+        if (p.ancienneCarre !== p.carre && pivot > 0 && pivot < 1) {
+          // Laisser passer le genou devant la hanche avant de replier
+          // la jambe. Le pied libre effleure le mur en décrivant un arc.
+          const allonge = bor(.819 - axe.length(), 0, .125) * (1 - carre ** 2)
+          point.addScaledVector(axe.normalize(), allonge)
+        }
+        pole = V(s * (.92 - s * this.charge * .31) * carre, .12, .85)
+      } else {
+        // Partir de l'extérieur du bras et tourner vers le bas autour de
+        // l'axe épaule-poignet. Une direction fixe peut s'inverser quand
+        // le poignet passe au ras du visage.
+        axe.normalize()
+        const plie = lis((.34 - axe.y) / .48)
+        const bas = .68 + .46 * plie + .34 * bor(axe.x * s)
+        pole = V(s).applyAxisAngle(axe, -s * bas)
+        // En traversée, l'axe du bras peut devenir presque horizontal.
+        pole.lerp(V(s * .22, -1, -.38), lis((axe.x * s - .57) / .25))
+        if (repos) pole.lerp(V(s * .6, -.15, -.88), lis(repos * 2))
+      }
+      const retrait = p.pied ? .173 + arc * .092 : .055 + arc * .075
+      const paroi = c.mur && p.ok ? { n: ext, p: point.clone().addScaledVector(ext, -retrait - repos * .22), marge: p.pied ? .108 : .075 } : undefined
       this.ik(a, b, e, point, pole, poids, rotation, paroi)
       p.position.copy(this.g.P[e]).applyQuaternion(c.qr).add(c.pr)
       p.orientation.multiplyQuaternions(c.qr, this.g.Q[e])

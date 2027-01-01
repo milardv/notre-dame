@@ -148,10 +148,16 @@ export class Ado {
     const envers = this.b.copy(this.n).setY(0).dot(this.np) < -.25 * this.np.length(), monte = !!k.voulu && k.dir.lengthSq() > .01 && k.voulu.y > .5; if ((!envers || !monte) && this.b.lengthSq() > .3) this.np.lerp(this.b, 1 - Math.exp(-1.6 * dt)); if (envers && monte) k.dir.copy(k.voulu!).addScaledVector(this.n, -k.voulu!.dot(this.n)).normalize();
     if (!monte || this.c.y > this.hm + .12 || Math.hypot(this.c.x - this.ref.x, this.c.z - this.ref.z) > 2) { this.hm = this.c.y; this.thm = 0; this.ref.copy(this.c) } else if ((this.thm += dt) > (envers || this.n.y < -.8 ? .5 : 1.3) && this.bond <= 0) { this.thm = 0; if (this.passer(k.voulu!, true)) { this.hm = -99; return } }
     if (this.np.lengthSq() < .01) this.np.copy(this.nl)
-    if (k.dir.lengthSq() < .01 || this.bond > 0 || this.c.distanceToSquared(this.rp) > .0025) { this.rp.copy(this.c); this.tb = 0 } else if ((this.tb += dt) > .3) { this.tb = 0; if (this.passer(k.voulu ?? k.dir, monte)) return }
+    // Au changement de sens, le freinage ne constitue pas un obstacle.
+    if (k.dir.lengthSq() < .01 || this.bond > 0 || this.v.dot(k.dir) < -.01 || this.c.distanceToSquared(this.rp) > .0025) {
+      this.rp.copy(this.c); this.tb = 0
+    } else if ((this.tb += dt) > .3) {
+      this.tb = 0
+      if (this.passer(k.voulu ?? k.dir, monte)) return
+    }
     // Un pas de 40 à 45 cm par membre. Le contrôle lent doit aussi pouvoir
     // progresser sans déclencher le contournement automatique d'un obstacle.
-    const l = k.dir.length(), allure = k.vite > 6 ? .92 : k.vite > 2 ? .5 : k.vite > 0 ? .26 : 0
+    const l = k.dir.length(), allure = k.vite > 6 ? .78 : k.vite > 2 ? .36 : k.vite > 0 ? .25 : 0
     const vm = allure * (1 - .2 * Math.max(0, -this.n.y) - .12 * Math.max(0, -k.dir.y))
     const cible = this.a.copy(k.dir).multiplyScalar(vm), va = this.v.length()
     if (this.impulsion > 0) {

@@ -1,5 +1,6 @@
 // Textures procédurales raccordables : node tools/textures.mjs <pierre|plomb|sol|facade|feuilles>
 import sharp from 'sharp'
+import { calepinage } from '../src/pierre.ts'
 import { mkdirSync } from 'node:fs'
 mkdirSync('public/tex', { recursive: true })
 const R = s => () => { s = (s + 0x6D2B79F5) | 0; let t = Math.imul(s ^ s >>> 15, 1 | s); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296 }
@@ -14,8 +15,10 @@ async function save(nom, N, h, col, rough, force) {
 const T = {
   // Calcaire lutétien : assises de 40 cm, joints minces, coquilles et grain. Le carreau couvre 3,2 m.
   async pierre() {
-    const N = 2048, r = R(5), rows = 8, H = N / rows, id = new Int32Array(N * N), jd = new Float32Array(N * N), blocs = []
-    for (let j = 0; j < rows; j++) { const cuts = []; let x = r() * 200; const n = 4 + (r() * 2 | 0); for (let k = 0; k < n; k++) cuts.push((x + (k + (r() - .5) * .45) * N / n) % N); cuts.sort((a, b) => a - b); const b0 = blocs.length; for (let k = 0; k < n; k++) blocs.push([r(), r(), r(), r()])
+    const N = 2048, pierre = calepinage(), rows = pierre.length, H = N / rows, id = new Int32Array(N * N), jd = new Float32Array(N * N), blocs = []
+    for (const [j, ligne] of pierre.entries()) {
+      const cuts = ligne.joints.map(u => u * N), n = cuts.length, b0 = blocs.length
+      blocs.push(...ligne.blocs)
       for (let y = j * H; y < (j + 1) * H; y++) for (let q = 0; q < N; q++) { let k = cuts.findLastIndex(c => c <= q), d = Infinity; for (const c of cuts) d = Math.min(d, Math.abs(q - c), N - Math.abs(q - c)); if (k < 0) k = n - 1; const i = y * N + q; id[i] = b0 + k; jd[i] = Math.min(d, y - j * H, (j + 1) * H - 1 - y) } }
     const big = fbm(N, 4, 4, 11), mid = fbm(N, 24, 4, 21), fin = fbm(N, 200, 3, 31), coq = noise(N, 150, 41), wob = fbm(N, 40, 3, 51), stri = noise(N, 90, 61), h = new Float32Array(N * N), pit = new Float32Array(N * N)
     for (let i = 0; i < h.length; i++) { const b = blocs[id[i]], d = jd[i] + (wob[i] - .5) * 9, e = Math.min(1, Math.max(0, (d - 1.5) / 7)); pit[i] = Math.max(0, coq[i] * .6 + fin[i] * .4 - .7) * 5 * (b[2] > .35 ? 1 : .35); h[i] = e * (1.1 + b[0] * .5) + (mid[i] - .5) * .9 + (fin[i] - .5) * .55 - pit[i] * 1.5 + (stri[i] - .5) * .18 * b[3] }
